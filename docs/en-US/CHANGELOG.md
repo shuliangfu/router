@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.4] - 2026-12-14
+
+### Fixed
+
+- Dynamic directory `_layout` / `_middleware`: collect upward from the matched
+  route file directory, including `[id]`, `[...slug]`, and `[[id]]`. Both the
+  URL and the route pattern hit. A static sibling page does not inherit the
+  dynamic directory layout or middleware.
+
+### Performance
+
+- During `scan()`, precompute each page route's layout and middleware chain into
+  memory. Later lookups read that in-memory cache and no longer scan every
+  route.
+
+---
+
 ## [1.2.3] - 2026-11-23
 
 ### Performance

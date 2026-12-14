@@ -7,8 +7,8 @@
 | Test library version | @dreamer/test@^1.2.5                            |
 | Runtime adapter      | @dreamer/runtime-adapter@^1.2.3                 |
 | Test framework       | @dreamer/test (describe/it/expect)              |
-| Test date            | 2026-11-23                                      |
-| Test environment     | Deno 2.9.8 + Bun 1.4.5 + Node.js 22.22.2 (unit) |
+| Test date            | 2026-12-14                                      |
+| Test environment     | Deno 2.9.9 + Bun 1.4.5 + Node.js 22.23.5 (unit) |
 
 ## Test Results
 
@@ -16,8 +16,8 @@
 
 | Metric         | Value                                                |
 | -------------- | ---------------------------------------------------- |
-| Total tests    | 175 unit (Deno reports 179, incl. 4 lifecycle hooks) |
-| Passed         | Deno 179 / Bun 175 / Node 175                        |
+| Total tests    | 182 unit (Deno reports 186, incl. 4 lifecycle hooks) |
+| Passed         | Deno 186 / Bun 182 / Node 186                        |
 | Failed         | 0                                                    |
 | Pass rate      | 100%                                                 |
 | Execution time | ~0.5–0.8s unit suite (per runtime)                   |
@@ -25,29 +25,30 @@
 The four unit test files (`mod`, `client`, `nav-match`, `specificity-sort`) are
 run in CI on all three runtimes. Deno additionally counts the
 `@dreamer/test cleanup browsers` lifecycle hook as a test (once per file → +4),
-which is why Deno reports 179 while Bun and Node report 175.
+which is why Deno reports 186 while Bun reports 182. This local Node run also
+reported 186.
 
 ### Runtime Compatibility
 
 | Runtime | Tests (reported) | Passed | Status |
 | ------- | ---------------- | ------ | ------ |
-| Deno    | 179              | 179    | ✅     |
-| Bun     | 175              | 175    | ✅     |
-| Node.js | 175              | 175    | ✅     |
+| Deno    | 186              | 186    | ✅     |
+| Bun     | 182              | 182    | ✅     |
+| Node.js | 186              | 186    | ✅     |
 
 ### Test File Statistics
 
 | Test File                | Count | Passed | Failed | Status | CI                             |
 | ------------------------ | ----- | ------ | ------ | ------ | ------------------------------ |
-| client.test.ts           | 100   | 100    | 0      | ✅     | ✅                             |
-| mod.test.ts              | 51    | 51     | 0      | ✅     | ✅                             |
+| client.test.ts           | 101   | 101    | 0      | ✅     | ✅                             |
+| mod.test.ts              | 64    | 64     | 0      | ✅     | ✅                             |
 | specificity-sort.test.ts | 13    | 13     | 0      | ✅     | ✅                             |
 | nav-match.test.ts        | 4     | 4      | 0      | ✅     | ✅                             |
 | client-browser.test.ts   | 28    | 28     | 0      | ✅     | ❌ (local `test:browser` only) |
 
 ## Feature Test Details
 
-### 1. Client Router Unit Tests (`client.test.ts`) — 100 tests
+### 1. Client Router Unit Tests (`client.test.ts`) — 101 tests
 
 - ✅ `createRouter` (preact, react, empty routes)
 - ✅ `match` (static, dynamic, wildcard, optional, query)
@@ -66,7 +67,7 @@ which is why Deno reports 179 while Bun and Node report 175.
 - ✅ Hooks with no global router (SSR-safe): `useRoute`, `useQuery`,
   `useParams`, `useNavigationState`, `useIsActive`, `useRouter`
 
-### 2. Server Router Tests (`mod.test.ts`) — 50 tests
+### 2. Server Router Tests (`mod.test.ts`) — 64 tests
 
 - ✅ Constructor, `scan`, `match`, `getRoutes`, `getSpecialFile`
 - ✅ Optional/wildcard/API routes, non-route `.ts`/`.js` ignored under non-`api`
@@ -110,7 +111,7 @@ locally via `deno task test:browser`.
 
 ## Conclusion
 
-All unit tests pass on Deno (171), Bun (167) and Node.js (167). The package
+All unit tests pass on Deno (186), Bun (182) and Node.js (186). The package
 covers server file routing (including **scan-order specificity**, **flat API
 `:method`** routes, and **nested `_middleware` chains**), client
 navigation/guards/link interception, **nav highlighting** helpers,

@@ -7,8 +7,8 @@
 | 测试库版本 | @dreamer/test@^1.2.5                             |
 | 运行时适配 | @dreamer/runtime-adapter@^1.2.3                  |
 | 测试框架   | @dreamer/test（describe/it/expect）              |
-| 测试日期   | 2026-11-23                                       |
-| 测试环境   | Deno 2.9.8 + Bun 1.4.5 + Node.js 22.22.2（单元） |
+| 测试日期   | 2026-12-14                                       |
+| 测试环境   | Deno 2.9.9 + Bun 1.4.5 + Node.js 22.23.5（单元） |
 
 ## 测试结果
 
@@ -16,44 +16,45 @@
 
 | 指标     | 数值                                           |
 | -------- | ---------------------------------------------- |
-| 总用例数 | 175 单元（Deno 报告 179，含 4 个生命周期钩子） |
-| 通过     | Deno 179 / Bun 175 / Node 175                  |
+| 总用例数 | 182 单元（Deno 报告 186，含 4 个生命周期钩子） |
+| 通过     | Deno 186 / Bun 182 / Node 186                  |
 | 失败     | 0                                              |
 | 通过率   | 100%                                           |
 | 执行耗时 | 单元套件约 0.5–0.8s（每个运行时）              |
 
 4 个单元测试文件（`mod`、`client`、`nav-match`、`specificity-sort`）在 CI 中跨三
 运行时运行。Deno 额外把 `@dreamer/test cleanup browsers` 生命周期钩子计为用例
-（每文件 1 个 → +4），因此 Deno 报告 179，Bun / Node 报告 175。
+（每文件 1 个 → +4），因此 Deno 报告 186，Bun 报告 182。本次本地 Node 运行也报告
+186。
 
 ### 运行时兼容性
 
 | 运行时  | 报告用例数 | 通过 | 状态 |
 | ------- | ---------- | ---- | ---- |
-| Deno    | 179        | 179  | ✅   |
-| Bun     | 175        | 175  | ✅   |
-| Node.js | 175        | 175  | ✅   |
+| Deno    | 186        | 186  | ✅   |
+| Bun     | 182        | 182  | ✅   |
+| Node.js | 186        | 186  | ✅   |
 
 ### 测试文件统计
 
 | 测试文件                 | 用例数 | 通过 | 失败 | 状态 | CI                          |
 | ------------------------ | ------ | ---- | ---- | ---- | --------------------------- |
-| client.test.ts           | 100    | 100  | 0    | ✅   | ✅                          |
-| mod.test.ts              | 51     | 51   | 0    | ✅   | ✅                          |
+| client.test.ts           | 101    | 101  | 0    | ✅   | ✅                          |
+| mod.test.ts              | 64     | 64   | 0    | ✅   | ✅                          |
 | specificity-sort.test.ts | 13     | 13   | 0    | ✅   | ✅                          |
 | nav-match.test.ts        | 4      | 4    | 0    | ✅   | ✅                          |
 | client-browser.test.ts   | 28     | 28   | 0    | ✅   | ❌（仅本地 `test:browser`） |
 
 ## 功能测试摘要
 
-### 1. 客户端单元测试（`client.test.ts`）— 100 个用例
+### 1. 客户端单元测试（`client.test.ts`）— 101 个用例
 
 - ✅ `createRouter`、`match`、守卫、`prefetch`、`loadComponent`
   缓存、`isActive`、元数据、`basePath`、history/hash、导航状态
 - ✅ 链接拦截多种形态、**`Route`** 特异性与 **`addRoute`** 重排
 - ✅ 无全局 **`ClientRouter`** 时的 Hooks（SSR 安全）
 
-### 2. 服务端路由测试（`mod.test.ts`）— 50 个用例
+### 2. 服务端路由测试（`mod.test.ts`）— 64 个用例
 
 - ✅ **`Router`** 构造、**`scan`**、**`match`**、布局链、重定向、中间件
 - ✅ 嵌套 **`_middleware`** 路径收集及 **`handleRequest`** 链式执行顺序
@@ -79,7 +80,7 @@
 
 ## 结论
 
-Deno **171**、Bun **167**、Node.js **167**
+Deno **186**、Bun **182**、Node.js **186**
 单元测试全部通过。包覆盖服务端文件路由 （含特异性排序、扁平 API `:method`
 动态段及嵌套 **`_middleware` 链**）、客户端导航与 **`nav-match`**
 辅助函数、布局/中间件 key 辅助、bundle 路径启发式，以及服务端与客户端
