@@ -286,6 +286,18 @@ export class Router {
       lang?: Locale;
     };
   private specialFiles: Map<string, string> = new Map();
+  /** 页面路由 route.path（规范化）-> Route，scan 时建立，查找 O(1) */
+  private pageRouteByPath = new Map<string, Route>();
+  /** 页面路由文件 -> 预计算的 _layout 链（外到内） */
+  private layoutChainByFile = new Map<
+    string,
+    { keys: string[]; paths: string[] }
+  >();
+  /** 页面路由文件 -> 预计算的 _middleware 链（外到内） */
+  private middlewareChainByFile = new Map<
+    string,
+    { keys: string[]; paths: string[] }
+  >();
   /** 模块缓存；Map 插入序即 LRU 顺序（命中时 delete + set 移到最末） */
   private moduleCache: Map<string, any> = new Map();
   /**
@@ -375,6 +387,7 @@ export class Router {
       )
     );
     this.rebuildRouteIndex();
+    this.rebuildNestedSpecialCache();
 
     // 验证 _app 是否存在（可配置跳过）
     if (!this.options.skipAppValidation && !this.specialFiles.has("_app")) {
@@ -604,93 +617,165 @@ export class Router {
   }
 
   /**
+   * 规范化用于 layout/middleware 查找的 pathname（去 query、统一前导 /、去掉尾随 /；根为 "/"）
+   */
+  private normalizeLookupPathname(pathname: string): string {
+    const raw = (pathname || "/").split("?")[0] || "/";
+    const trimmed = raw.replace(/\/+$/g, "");
+    if (!trimmed || trimmed === "") return "/";
+    return trimmed.startsWith("/") ? trimmed : "/" + trimmed;
+  }
+
+  /**
+   * 同步解析「该 pathname 对应的页面路由」：
+   * 1) 精确匹配 route.path（dweb 常传 /user/:id）
+   * 2) 静态表 / 动态模式匹配真实 URL（如 /user/1）
+   * 无命中则返回 null（随后仅做字面量前缀查找，避免把 [id] 套到静态同级页）
+   */
+  private findPageRouteForSpecialLookup(pathname: string): Route | null {
+    const cleanPath = this.normalizeLookupPathname(pathname);
+
+    const byPattern = this.pageRouteByPath.get(cleanPath);
+    if (byPattern) return byPattern;
+
+    const staticPage = this.staticPageRoutes.get(cleanPath);
+    if (staticPage) return staticPage;
+
+    for (const route of this.dynamicRoutesForPath(cleanPath, false)) {
+      if (this.matchRoute(route, cleanPath)) return route;
+    }
+    return null;
+  }
+
+  /**
+   * 从命中路由的文件目录向上收集 specialFiles（外 → 内）。
+   * route.file 形如 user/[id]/index.tsx，故能命中 user/[id]/_layout，
+   * 而 user/settings.tsx 只会走到 user/ 与根，不会误套 [id]。
+   */
+  private collectNestedSpecialFromRouteFile(
+    routeFile: string,
+    special: "_layout" | "_middleware",
+  ): { keys: string[]; paths: string[] } {
+    const rel = this.normalizeRouteFile(routeFile || "").replace(/^\/+/, "");
+    if (!rel) {
+      const rootPath = this.specialFiles.get(special);
+      return rootPath
+        ? { keys: [special], paths: [rootPath] }
+        : { keys: [], paths: [] };
+    }
+
+    const lastSlash = rel.lastIndexOf("/");
+    let dir = lastSlash >= 0 ? rel.slice(0, lastSlash) : "";
+
+    const nearestFirst: { key: string; path: string }[] = [];
+    while (true) {
+      const key = dir ? dir + "/" + special : special;
+      const fullPath = this.specialFiles.get(key);
+      if (fullPath) nearestFirst.push({ key, path: fullPath });
+      if (!dir) break;
+      const i = dir.lastIndexOf("/");
+      dir = i >= 0 ? dir.slice(0, i) : "";
+    }
+
+    nearestFirst.reverse();
+    return {
+      keys: nearestFirst.map((x) => x.key),
+      paths: nearestFirst.map((x) => x.path),
+    };
+  }
+
+  /**
+   * 无命中路由时：仅按字面量路径前缀查 specialFiles（旧行为；不会发明动态目录）
+   */
+  private collectNestedSpecialByLiteralPrefix(
+    pathname: string,
+    special: "_layout" | "_middleware",
+  ): { keys: string[]; paths: string[] } {
+    const normalized = this.normalizeLookupPathname(pathname);
+    const segments = normalized === "/"
+      ? []
+      : normalized.replace(/^\//, "").split("/").filter(Boolean);
+    const keys: string[] = [];
+    const paths: string[] = [];
+    const rootPath = this.specialFiles.get(special);
+    if (rootPath) {
+      keys.push(special);
+      paths.push(rootPath);
+    }
+    for (let i = 0; i < segments.length; i++) {
+      const prefix = segments.slice(0, i + 1).join("/");
+      if (prefix.includes(":") || prefix.includes("*")) break;
+      const key = prefix + "/" + special;
+      const fullPath = this.specialFiles.get(key);
+      if (fullPath) {
+        keys.push(key);
+        paths.push(fullPath);
+      }
+    }
+    return { keys, paths };
+  }
+
+  /**
+   * 收集 pathname 上从外到内的嵌套 _layout / _middleware。
+   * 优先按命中路由的文件目录向上取；否则字面量前缀。
+   */
+  private collectNestedSpecialForPath(
+    pathname: string,
+    special: "_layout" | "_middleware",
+  ): { keys: string[]; paths: string[] } {
+    const route = this.findPageRouteForSpecialLookup(pathname);
+    if (route?.file) {
+      const file = this.normalizeRouteFile(route.file);
+      const cached = special === "_layout"
+        ? this.layoutChainByFile.get(file)
+        : this.middlewareChainByFile.get(file);
+      if (cached) {
+        return { keys: cached.keys.slice(), paths: cached.paths.slice() };
+      }
+      return this.collectNestedSpecialFromRouteFile(route.file, special);
+    }
+    return this.collectNestedSpecialByLiteralPrefix(pathname, special);
+  }
+
+  /**
    * 根据路由路径获取从根到该路径的布局文件完整路径列表（用于嵌套布局）
-   * 例如 pathname 为 "/bgb-x-admin" 时返回 [根_layout 路径, bgb-x-admin/_layout 路径]
+   * 按命中路由的文件目录向上收集，支持动态目录 [id] / [...slug] / [[id]]；
+   * URL（/user/1）与路由模式（/user/:id）均可；静态同级页不会误套动态目录 layout。
    * @param pathname 路由路径（如 "/"、"/bgb-x-admin"、"/user/1"），可有可无前导/尾随斜杠
    * @returns 布局文件的完整路径数组，从外到内
    */
   getLayoutPathsForPath(pathname: string): string[] {
-    const segments = (pathname || "")
-      .replace(/^\/+|\/+$/g, "")
-      .split("/")
-      .filter(Boolean);
-    const result: string[] = [];
-    const rootPath = this.specialFiles.get("_layout");
-    if (rootPath) result.push(rootPath);
-    for (let i = 0; i < segments.length; i++) {
-      const prefix = segments.slice(0, i + 1).join("/");
-      const key = `${prefix}/_layout`;
-      const fullPath = this.specialFiles.get(key);
-      if (fullPath) result.push(fullPath);
-    }
-    return result;
+    return this.collectNestedSpecialForPath(pathname, "_layout").paths;
   }
 
   /**
    * 根据路由路径获取从根到该路径的布局在 specialFiles 中的 key 列表（用于客户端按 key 动态加载）
-   * 例如 pathname 为 "/bgb-x-admin" 时返回 ["_layout", "bgb-x-admin/_layout"]
+   * 动态目录 key 保留文件系统名（如 user/[id]/_layout）
    * @param pathname 路由路径（如 "/"、"/bgb-x-admin"）
    * @returns 布局 key 数组，从外到内
    */
   getLayoutKeysForPath(pathname: string): string[] {
-    const segments = (pathname || "")
-      .replace(/^\/+|\/+$/g, "")
-      .split("/")
-      .filter(Boolean);
-    const result: string[] = [];
-    if (this.specialFiles.has("_layout")) result.push("_layout");
-    for (let i = 0; i < segments.length; i++) {
-      const prefix = segments.slice(0, i + 1).join("/");
-      const key = `${prefix}/_layout`;
-      if (this.specialFiles.has(key)) result.push(key);
-    }
-    return result;
+    return this.collectNestedSpecialForPath(pathname, "_layout").keys;
   }
 
   /**
    * 根据路由路径获取从根到该路径的中间件文件完整路径列表（用于嵌套中间件链）
-   * 例如 pathname 为 "/hs-admin" 时返回 [根 _middleware 路径, hs-admin/_middleware 路径]
+   * 与 getLayoutPathsForPath 相同：按命中路由文件目录向上收集
    * @param pathname 路由路径（如 "/"、"/hs-admin"、"/user/1"），可有可无前导/尾随斜杠
    * @returns 中间件文件的完整路径数组，从外到内
    */
   getMiddlewarePathsForPath(pathname: string): string[] {
-    const segments = (pathname || "")
-      .replace(/^\/+|\/+$/g, "")
-      .split("/")
-      .filter(Boolean);
-    const result: string[] = [];
-    const rootPath = this.specialFiles.get("_middleware");
-    if (rootPath) result.push(rootPath);
-    for (let i = 0; i < segments.length; i++) {
-      const prefix = segments.slice(0, i + 1).join("/");
-      const key = `${prefix}/_middleware`;
-      const fullPath = this.specialFiles.get(key);
-      if (fullPath) result.push(fullPath);
-    }
-    return result;
+    return this.collectNestedSpecialForPath(pathname, "_middleware").paths;
   }
 
   /**
    * 根据路由路径获取从根到该路径的中间件在 specialFiles 中的 key 列表（用于客户端按 key 动态加载）
-   * 例如 pathname 为 "/hs-admin" 时返回 ["_middleware", "hs-admin/_middleware"]
    * @param pathname 路由路径（如 "/"、"/hs-admin"）
    * @returns 中间件 key 数组，从外到内
    */
   getMiddlewareKeysForPath(pathname: string): string[] {
-    const segments = (pathname || "")
-      .replace(/^\/+|\/+$/g, "")
-      .split("/")
-      .filter(Boolean);
-    const result: string[] = [];
-    if (this.specialFiles.has("_middleware")) result.push("_middleware");
-    for (let i = 0; i < segments.length; i++) {
-      const prefix = segments.slice(0, i + 1).join("/");
-      const key = `${prefix}/_middleware`;
-      if (this.specialFiles.has(key)) result.push(key);
-    }
-    return result;
+    return this.collectNestedSpecialForPath(pathname, "_middleware").keys;
   }
-
   /**
    * 加载模块（带 LRU 淘汰策略，防止内存泄漏）
    * @param filePath 文件路径
@@ -1154,6 +1239,37 @@ export class Router {
    * scan() 排序后重建静态 Map 与动态列表，供 match / matchApiRoute 使用。
    * 同路径多条静态路由保留排序后的第一条（与原线性扫描首次命中一致）。
    */
+  /**
+   * scan 排序并重建路由索引后，缓存每条页面路由的 layout / middleware 链。
+   * 请求路径只读这些内存表，不再全表扫描 routes。
+   */
+  private rebuildNestedSpecialCache(): void {
+    this.pageRouteByPath.clear();
+    this.layoutChainByFile.clear();
+    this.middlewareChainByFile.clear();
+    for (const route of this.routes) {
+      if (route.isApi || route.isSpecial) continue;
+      const pathKey = this.normalizeLookupPathname(route.path);
+      if (!this.pageRouteByPath.has(pathKey)) {
+        this.pageRouteByPath.set(pathKey, route);
+      }
+      if (!route.file) continue;
+      const file = this.normalizeRouteFile(route.file);
+      if (!this.layoutChainByFile.has(file)) {
+        this.layoutChainByFile.set(
+          file,
+          this.collectNestedSpecialFromRouteFile(file, "_layout"),
+        );
+      }
+      if (!this.middlewareChainByFile.has(file)) {
+        this.middlewareChainByFile.set(
+          file,
+          this.collectNestedSpecialFromRouteFile(file, "_middleware"),
+        );
+      }
+    }
+  }
+
   private rebuildRouteIndex(): void {
     this.staticPageRoutes.clear();
     this.staticApiRoutes.clear();

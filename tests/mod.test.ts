@@ -819,6 +819,342 @@ describe("Router", () => {
       ]);
     });
   });
+
+  /** setupTestRoutes 会创建 user/[id].tsx 文件，与 user/[id]/ 目录互斥；动态目录用例先删掉该文件 */
+  async function clearUserIdFileConflict() {
+    try {
+      await remove(join(testRoutesDir, "user", "[id].tsx"));
+    } catch {
+      // ignore
+    }
+  }
+
+  describe("dynamic directory _layout / _middleware", () => {
+    const layoutBody =
+      "export default ({ children }: { children: any }) => children;";
+    const mwBody =
+      "export default async (_ctx: unknown, next: () => Promise<unknown>) => { await next(); };";
+    const pageBody = "export default () => <div>Page</div>;";
+
+    it("[id] layout/middleware: URL and route pattern both hit user/[id]", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await writeTextFile(join(testRoutesDir, "_middleware.ts"), mwBody);
+      await mkdir(join(testRoutesDir, "user", "[id]"), { recursive: true });
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "index.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      for (const p of ["/user/1", "/user/:id", "user/1", "/user/1/"]) {
+        expect(router.getLayoutKeysForPath(p)).toEqual([
+          "_layout",
+          "user/[id]/_layout",
+        ]);
+        expect(router.getMiddlewareKeysForPath(p)).toEqual([
+          "_middleware",
+          "user/[id]/_middleware",
+        ]);
+        const layoutPaths = router.getLayoutPathsForPath(p);
+        expect(layoutPaths.length).toBe(2);
+        expect(layoutPaths[1]!.replace(/\\/g, "/")).toContain(
+          "user/[id]/_layout",
+        );
+        const mwPaths = router.getMiddlewarePathsForPath(p);
+        expect(mwPaths.length).toBe(2);
+        expect(mwPaths[1]!.replace(/\\/g, "/")).toContain(
+          "user/[id]/_middleware",
+        );
+      }
+
+      // 仅 /user 不应命中 [id] 层
+      expect(router.getLayoutKeysForPath("/user")).toEqual(["_layout"]);
+      expect(router.getMiddlewareKeysForPath("/user")).toEqual(["_middleware"]);
+    });
+
+    it("[...slug] layout/middleware: multi-segment URL and /* pattern hit", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await writeTextFile(join(testRoutesDir, "_middleware.ts"), mwBody);
+      await mkdir(join(testRoutesDir, "docs", "[...slug]"), {
+        recursive: true,
+      });
+      await writeTextFile(
+        join(testRoutesDir, "docs", "[...slug]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "docs", "[...slug]", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "docs", "[...slug]", "index.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      for (const p of ["/docs/a", "/docs/a/b/c", "/docs/*"]) {
+        expect(router.getLayoutKeysForPath(p)).toEqual([
+          "_layout",
+          "docs/[...slug]/_layout",
+        ]);
+        expect(router.getMiddlewareKeysForPath(p)).toEqual([
+          "_middleware",
+          "docs/[...slug]/_middleware",
+        ]);
+      }
+      expect(router.getLayoutKeysForPath("/docs")).toEqual([
+        "_layout",
+        "docs/[...slug]/_layout",
+      ]);
+    });
+
+    it("[[id]] layout/middleware: with and without optional segment", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await writeTextFile(join(testRoutesDir, "_middleware.ts"), mwBody);
+      await mkdir(join(testRoutesDir, "opt", "[[id]]"), { recursive: true });
+      await writeTextFile(
+        join(testRoutesDir, "opt", "[[id]]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "opt", "[[id]]", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "opt", "[[id]]", "index.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      expect(router.getLayoutKeysForPath("/opt/1")).toEqual([
+        "_layout",
+        "opt/[[id]]/_layout",
+      ]);
+      expect(router.getMiddlewareKeysForPath("/opt/:id?")).toEqual([
+        "_middleware",
+        "opt/[[id]]/_middleware",
+      ]);
+      // 可选段为空时仍命中 [[id]] 目录特殊文件
+      expect(router.getLayoutKeysForPath("/opt")).toEqual([
+        "_layout",
+        "opt/[[id]]/_layout",
+      ]);
+      expect(router.getMiddlewareKeysForPath("/opt")).toEqual([
+        "_middleware",
+        "opt/[[id]]/_middleware",
+      ]);
+    });
+
+    it("dynamic dir + static child: nested layout/middleware chain", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await writeTextFile(join(testRoutesDir, "_middleware.ts"), mwBody);
+      await mkdir(join(testRoutesDir, "user", "[id]", "settings"), {
+        recursive: true,
+      });
+      await writeTextFile(
+        join(testRoutesDir, "user", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "settings", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "settings", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "settings", "index.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      expect(router.getLayoutKeysForPath("/user/1/settings")).toEqual([
+        "_layout",
+        "user/_layout",
+        "user/[id]/_layout",
+        "user/[id]/settings/_layout",
+      ]);
+      expect(router.getMiddlewareKeysForPath("/user/:id/settings")).toEqual([
+        "_middleware",
+        "user/_middleware",
+        "user/[id]/_middleware",
+        "user/[id]/settings/_middleware",
+      ]);
+      // 无 user/[id]/index 时 /user/1 未命中该动态页，只按字面量前缀拿到 user/_layout
+      expect(router.getLayoutKeysForPath("/user/1")).toEqual([
+        "_layout",
+        "user/_layout",
+      ]);
+      // 补上 [id] index 后 URL 与模式都应叠到 [id] 层
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "index.tsx"),
+        pageBody,
+      );
+      const router2 = new Router({ routesDir: testRoutesDir });
+      await router2.scan();
+      expect(router2.getLayoutKeysForPath("/user/1")).toEqual([
+        "_layout",
+        "user/_layout",
+        "user/[id]/_layout",
+      ]);
+      expect(router2.getLayoutKeysForPath("/user/:id")).toEqual([
+        "_layout",
+        "user/_layout",
+        "user/[id]/_layout",
+      ]);
+    });
+
+    it("nested dynamic dirs: user/[id]/posts/[postId]", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await mkdir(
+        join(testRoutesDir, "user", "[id]", "posts", "[postId]"),
+        { recursive: true },
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "posts", "[postId]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "posts", "[postId]", "index.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      expect(router.getLayoutKeysForPath("/user/1/posts/9")).toEqual([
+        "_layout",
+        "user/[id]/_layout",
+        "user/[id]/posts/[postId]/_layout",
+      ]);
+      expect(router.getLayoutKeysForPath("/user/:id/posts/:postId")).toEqual([
+        "_layout",
+        "user/[id]/_layout",
+        "user/[id]/posts/[postId]/_layout",
+      ]);
+    });
+
+    it("静态同级页不得误套动态目录 layout/middleware", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await writeTextFile(join(testRoutesDir, "_middleware.ts"), mwBody);
+      await mkdir(join(testRoutesDir, "user", "[id]"), { recursive: true });
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "[id]", "index.tsx"),
+        pageBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "user", "settings.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      expect(router.getLayoutKeysForPath("/user/settings")).toEqual([
+        "_layout",
+      ]);
+      expect(router.getMiddlewareKeysForPath("/user/settings")).toEqual([
+        "_middleware",
+      ]);
+      expect(router.getLayoutKeysForPath("/user/1")).toEqual([
+        "_layout",
+        "user/[id]/_layout",
+      ]);
+      expect(router.getMiddlewareKeysForPath("/user/1")).toEqual([
+        "_middleware",
+        "user/[id]/_middleware",
+      ]);
+      expect(router.getLayoutKeysForPath("/user/:id")).toEqual([
+        "_layout",
+        "user/[id]/_layout",
+      ]);
+    });
+
+    it("static multi-level nesting still works after dynamic matching", async () => {
+      await setupTestRoutes();
+      await clearUserIdFileConflict();
+      await writeTextFile(join(testRoutesDir, "_layout.tsx"), layoutBody);
+      await writeTextFile(join(testRoutesDir, "_middleware.ts"), mwBody);
+      await mkdir(join(testRoutesDir, "a", "b", "c"), { recursive: true });
+      await writeTextFile(join(testRoutesDir, "a", "_layout.tsx"), layoutBody);
+      await writeTextFile(
+        join(testRoutesDir, "a", "b", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "a", "b", "c", "_layout.tsx"),
+        layoutBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "a", "b", "c", "_middleware.ts"),
+        mwBody,
+      );
+      await writeTextFile(
+        join(testRoutesDir, "a", "b", "c", "index.tsx"),
+        pageBody,
+      );
+      const router = new Router({ routesDir: testRoutesDir });
+      await router.scan();
+
+      expect(router.getLayoutKeysForPath("/a/b/c")).toEqual([
+        "_layout",
+        "a/_layout",
+        "a/b/_layout",
+        "a/b/c/_layout",
+      ]);
+      expect(router.getMiddlewareKeysForPath("/a/b/c")).toEqual([
+        "_middleware",
+        "a/b/c/_middleware",
+      ]);
+    });
+  });
 });
 
 describe("createRouter", () => {
